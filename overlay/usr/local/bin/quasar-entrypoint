@@ -30,6 +30,9 @@ if [[ "$(id -u)" == "0" ]]; then
   export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
   export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/quasar-runtime-$PUID}"
+  for d in "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"; do
+    [[ "$d" == /* ]] || fail "HOME and XDG_* must be absolute paths, not '$d'"
+  done
 
   as_user() {
     setpriv --reuid="$PUID" --regid="$PGID" --init-groups --inh-caps=-all -- "$@"
@@ -45,8 +48,9 @@ if [[ "$(id -u)" == "0" ]]; then
   }
 
   # own_chain <dir> <path below it>: make each level below <dir> that is missing,
-  # and hand each one that root owns to the application user (a mount below the
-  # home, or an older image, leaves root-owned levels such as ~/.local).
+  # and hand levels to the application user. In the home that is every level,
+  # whoever owns it: a mount below the home leaves root-owned ones, another PUID
+  # leaves its own. Outside it, only a level made here and the last one.
   #
   # Root never acts on a path here, only on the directory it stands in: enter the
   # level, let the kernel say where that is, and go on only if it is the level
@@ -55,20 +59,24 @@ if [[ "$(id -u)" == "0" ]]; then
   # the builtin: that one reports the shell's idea of the path. mkdir never
   # follows a symlink in the last part of its path.
   own_chain() (
-    rest="$2"
+    at="$1" rest="$2"
     umask 027
     cd -P -- "$1" || exit 0
-    here="$(/usr/bin/pwd -P)"
+    here="$(/usr/bin/pwd -P; echo .)" # the dot keeps a newline at the end of a name
+    here=${here%$'\n.'}
     while [[ -n "$rest" ]]; do
       part="${rest%%/*}"
       if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
       [[ -n "$part" ]] || continue
       [[ "$part" != . && "$part" != .. ]] || exit 0
-      mkdir -- "./$part" 2>/dev/null || true
+      made=""
+      mkdir -- "./$part" 2>/dev/null && made=1
       cd -P -- "./$part" 2>/dev/null || exit 0
-      here="$here/$part"
-      [[ "$(/usr/bin/pwd -P)" == "$here" ]] || exit 0
-      chown --from=0 "$PUID:$PGID" . || exit 0
+      at="$at/$part" here="$here/$part"
+      [[ "$(/usr/bin/pwd -P; echo .)" == "$here"$'\n.' ]] || exit 0
+      if [[ -n "$made" || "$rest" != *[!/]* || "$at" == "${HOME%/}"/* ]]; then
+        chown "$PUID:$PGID" . || exit 0
+      fi
     done
   )
 
@@ -80,7 +88,7 @@ if [[ "$(id -u)" == "0" ]]; then
   # fatal: it is their home, and the application still starts.
   own_dir() {
     local dir="$1" mode="$2" top="" rest="${1#/}"
-    while [[ "$rest" == */* ]]; do
+    while [[ "$rest" == */[!/]* ]]; do # a slash at the end is not a level
       top+="/${rest%%/*}"
       rest="${rest#*/}"
       if users_dir "$top"; then
@@ -100,14 +108,17 @@ if [[ "$(id -u)" == "0" ]]; then
   own_dir "$XDG_RUNTIME_DIR" 0700
   umask "$UMASK"
 
+  # What still runs as root has no business in the user's folders, and neither do
+  # the daemons it starts.
+  root_env=(env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_RUNTIME_DIR HOME=/root)
   for hook in /etc/quasar/init.d/*.sh; do
     [[ -x "$hook" ]] || continue
     log "running init hook $(basename "$hook")"
-    "$hook"
+    "${root_env[@]}" "$hook"
   done
 
   if [[ -x /usr/local/bin/quasar-gpu-init ]]; then
-    /usr/local/bin/quasar-gpu-init
+    "${root_env[@]}" /usr/local/bin/quasar-gpu-init
   fi
   # The probe runs AS THE APPLICATION USER, not as root. As root it answered a
   # question nobody asked: root has CAP_DAC_OVERRIDE and opens a 0660 DRM node

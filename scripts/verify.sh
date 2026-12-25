@@ -135,6 +135,30 @@ $h/run/rt XDG_RUNTIME_DIR=$h/run/rt
 /tmp/qv-run/rt XDG_RUNTIME_DIR=/tmp/qv-run/rt
 EOF
 
+  # A new home. Root hooks and quasar-gpu-init (a stand-in: the base has none) see
+  # neither the home nor the folders in it.
+  fresh
+  for f in /etc/quasar/init.d/99-qv-env.sh /usr/local/bin/quasar-gpu-init; do
+    printf "#!/bin/bash\nenv | grep -E \"^(HOME|XDG_)\" > /tmp/qv-env-\${0##*/}\n" > "$f"
+    chmod 0755 "$f"
+  done
+  start fresh
+  is fresh "$h/.local" "1000:1000 750"
+  for f in 99-qv-env.sh quasar-gpu-init; do
+    [[ "$(cat "/tmp/qv-env-$f")" == HOME=/root ]] || fail "$f ran as root with: $(cat "/tmp/qv-env-$f")"
+  done
+  rm /etc/quasar/init.d/99-qv-env.sh /usr/local/bin/quasar-gpu-init
+
+  # A home left by another PUID.
+  fresh
+  mkdir -p "$h/.config" "$h/.local/share"
+  chmod 0750 "$h/.config" "$h/.local"
+  chown -R 1234:1234 "$h"
+  start other-uid
+  for d in "$h" "$h/.config" "$h/.local" "$h/.local/share"; do
+    is other-uid "$d" "1000:1000 750"
+  done
+
   # Root-owned levels in the home go to the user.
   fresh
   mkdir -p "$h/.local/share"
@@ -152,16 +176,33 @@ EOF
   [[ -L "$h/.local" ]] || fail "own-link: ~/.local is no longer the symlink"
   is own-link "$h/big/share" "1000:1000 750"
 
-  # Outside the home: as before, also below a directory that a group can write.
+  # Outside the home the folder itself goes to the user, and below a directory that a
+  # group can write also the levels made for it; a level that was there keeps its
+  # owner.
   fresh
   install -d -m 0755 /srv/qv-plain /run/qv-rt
   install -d -m 0775 /srv/qv-group
-  start outside XDG_CONFIG_HOME=/srv/qv-plain/cfg XDG_DATA_HOME=/srv/qv-group/a/data XDG_RUNTIME_DIR=/run/qv-rt
+  install -d -m 0755 /srv/qv-group/old
+  start outside XDG_CONFIG_HOME=/srv/qv-plain/cfg XDG_DATA_HOME=/srv/qv-group/a/data \
+    XDG_CACHE_HOME=/srv/qv-group/old/cache XDG_RUNTIME_DIR=/run/qv-rt
   is outside /srv/qv-plain "0:0 755"
   is outside /srv/qv-plain/cfg "1000:1000 750"
+  is outside /srv/qv-group/a "1000:1000 750"
   is outside /srv/qv-group/a/data "1000:1000 750"
+  is outside /srv/qv-group/old "0:0 755"
+  is outside /srv/qv-group/old/cache "1000:1000 750"
   is outside /run/qv-rt "1000:1000 700"
+
+  # A relative path is refused.
+  for v in HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR; do
+    if env "$v=some/dir" /usr/local/bin/quasar-entrypoint true 2>/tmp/qv-err </dev/null; then
+      fail "$v=some/dir was accepted"
+    fi
+    grep -q "must be absolute paths" /tmp/qv-err || fail "$v=some/dir: no message"
+  done
 '
+assert_grep '"\$\(/usr/bin/pwd -P; echo \.\)" ==' overlay/usr/local/bin/quasar-entrypoint \
+  "each level must be compared with the kernel's current directory; the builtin pwd repeats the shell's own idea of the path"
 qv_pass "the entrypoint prepares the home folders as the user's own, whatever is a symlink there"
 
 # Input-device perms hook: gamepad nodes (udev ID_INPUT_JOYSTICK=1) open to
