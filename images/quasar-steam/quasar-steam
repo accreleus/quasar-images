@@ -191,6 +191,8 @@ on_term() {
   fi
   shutting_down=1
   log "shutdown requested; relaying to launched processes"
+  # A pending "Switch to Desktop" restart must not start Steam into the shutdown.
+  rm -f "$XDG_RUNTIME_DIR/quasar-steam-restart"
 
   # Declared here (not inside the client_pid branch below) so it is always
   # in scope for the gamescope-TERM gate further down, even on the startup
