@@ -20,7 +20,7 @@ STEAM_IMAGE="${QUASAR_STEAM_IMAGE:-quasar-steam:$TAG}"
 
 echo "checking the session executables in $STEAM_IMAGE"
 qv_image_has "$STEAM_IMAGE" \
-  steam gamescope bwrap quasar-steam quasar-steam-client dbus-daemon NetworkManager \
+  steam gamescope bwrap quasar-steam quasar-steam-client steamos-session-select dbus-daemon NetworkManager \
   seatd drm_info jq pipewire wireplumber pipewire-pulse
 
 # Steam in Japanese, Korean or Chinese (the quasar#848 language setting) draws a box for every glyph

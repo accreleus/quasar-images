@@ -476,6 +476,13 @@ run_wrapper() {
 #!/usr/bin/env bash
 printf 'argc=%s\n' "$#" > "$STUB_LOG/wrapper.args"
 printf '%s\n' "$@" >> "$STUB_LOG/wrapper.args"
+echo start >> "$STUB_LOG/steam.starts"
+# STUB_SWITCH_TO_DESKTOP: the first start is a process named "steam" that runs Steam's own
+# "Switch to Desktop" command, then hangs as its dialog does.
+if [[ -n "${STUB_SWITCH_TO_DESKTOP:-}" && "$(wc -l < "$STUB_LOG/steam.starts")" -eq 1 ]]; then
+  cp /usr/bin/bash "$STUB_LOG/steam"
+  SYSTEM_PATH="$PATH" "$STUB_LOG/steam" -c 'PATH="${SYSTEM_PATH-${PATH}}" steamos-session-select plasma; sleep 20; exit 0'
+fi
 EOF
   chmod 0755 "$log/home/.local/share/Steam/steam.sh"
   # A Steam config.vdf the home already had (a fixture path), if the case sets one.
@@ -550,6 +557,34 @@ if [[ "$(paste -sd' ' "$log/wrapper.args" 2>/dev/null)" == "argc=1 -bigpicture" 
   pass "wrapper-bigpicture: steam.sh received -bigpicture"
 else
   fail "wrapper-bigpicture: steam.sh received: $(paste -sd' ' "$log/wrapper.args" 2>/dev/null)"
+fi
+
+# "Switch to Desktop" (quasar-images#35): Steam is quit and started again with the preset's flags.
+# The home is new for its language, so the first start gets -language and the second must not.
+seed_registry="$T/fixtures/registry-english.vdf" \
+  run_wrapper switch-to-desktop STEAM_STARTUP_FLAGS=-bigpicture LANG=de_DE.UTF-8 STUB_SWITCH_TO_DESKTOP=1
+if [[ "$(wc -l < "$log/steam.starts")" -eq 2 && "$(paste -sd' ' "$log/wrapper.args")" == "argc=1 -bigpicture" \
+      && ! -e "$log/home/.runtime/quasar-steam-restart" ]]; then
+  pass "switch-to-desktop: Steam was started again with -bigpicture, once"
+else
+  fail "switch-to-desktop: $(wc -l < "$log/steam.starts") start(s), last with: $(paste -sd' ' "$log/wrapper.args"); wrapper said: $(paste -sd';' "$log/wrapper.out")"
+fi
+
+# A flag left by a session that was killed does not restart a Steam that simply quit.
+mkdir -p /tmp/rt-stale-restart && : > /tmp/rt-stale-restart/quasar-steam-restart
+run_wrapper switch-stale-flag XDG_RUNTIME_DIR=/tmp/rt-stale-restart
+if [[ "$(wc -l < "$log/steam.starts")" -eq 1 ]]; then
+  pass "switch-stale-flag: Steam quit once and stayed quit"
+else
+  fail "switch-stale-flag: $(wc -l < "$log/steam.starts") starts"
+fi
+
+# With no Steam to quit, the command fails and leaves no flag behind.
+if ! XDG_RUNTIME_DIR=/tmp/rt-stale-restart steamos-session-select plasma 2>/dev/null \
+   && [[ ! -e /tmp/rt-stale-restart/quasar-steam-restart ]]; then
+  pass "switch-no-steam: failed and left no restart flag"
+else
+  fail "switch-no-steam: reported success or left a restart flag"
 fi
 
 # Steam's idle screensaver is off unless the home already carries a choice
