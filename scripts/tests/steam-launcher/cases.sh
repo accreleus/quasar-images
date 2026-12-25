@@ -752,6 +752,19 @@ desktop_home() { log="/tmp/cases/$1"; rm -rf "$log"; mkdir -p "$log/home/.steam"
 desktop_home desktop-fresh
 run_desktop desktop-fresh
 expect_config desktop-fresh "$T/fixtures/config-fresh.out.vdf"
+if [[ "$(stat -c %a "$log/home/.local/share/Steam")" == 700 ]]; then
+  pass "desktop-fresh: the Steam directory is private, as Steam's own bootstrap makes it"
+else fail "desktop-fresh: the Steam directory has mode $(stat -c %a "$log/home/.local/share/Steam"), not 700"; fi
+# Every later start: ~/.steam/steam leads to the installed Steam, wherever that is.
+desktop_home desktop-linked
+mkdir -p "$log/home/elsewhere/config"
+printf '#!/bin/sh\n' > "$log/home/elsewhere/steam.sh"
+cp "$T/fixtures/config-system.in.vdf" "$log/home/elsewhere/config/config.vdf"
+ln -s "$log/home/elsewhere" "$log/home/.steam/steam"
+run_desktop desktop-linked
+if cmp -s "$log/home/elsewhere/config/config.vdf" "$T/fixtures/config-system.out.vdf"; then
+  pass "desktop-linked: the linked Steam's config.vdf is edited"
+else fail "desktop-linked: the linked Steam's config.vdf is not as expected"; fi
 # A stale steam.pid (a live process of the same user, no steam.pipe open) is not Steam running.
 desktop_home desktop-stale-pid
 setpriv --reuid=1000 --regid=1000 --clear-groups sleep 60 &
@@ -779,6 +792,7 @@ expect_config desktop-running "$T/fixtures/config-system.in.vdf"
 # No HOME: nothing to edit, and the launch goes on.
 desktop_home desktop-no-home
 run_desktop desktop-no-home env -u HOME
+if grep -q "could not set" "$log/wrapper.out"; then fail "desktop-no-home: the edit was tried"; else pass "desktop-no-home: no edit was tried"; fi
 
 # Steam does not follow LANG (accreleus/quasar#848), so a home with no Steam language yet
 # starts with `-language <name>` for the launch's LANG, once. A home that already has one is
