@@ -17,6 +17,18 @@
 # web helper never starts and the client never signs in. Nothing listens on it.
 : "${DBUS_SYSTEM_BUS_ADDRESS=unix:abstract=quasar-no-system-bus}"
 export DBUS_SYSTEM_BUS_ADDRESS
+# Steam's idle screensaver off for a desktop-started client too (quasar-images#52).
+# Not as root (bin_steam.sh refuses root; the files would be root's), and not while
+# Steam runs: it rewrites config.vdf from memory. "Running" is steam.sh's own test,
+# the pid in steam.pid holding steam.pipe open. Creating the Steam directory before
+# the first bootstrap is safe: bin_steam.sh looks for steam.sh, not the directory. It
+# makes that directory private (umask 0077), so this does too.
+if [ -n "${HOME:-}" ] && [ "$(id -u)" != 0 ] &&
+  [ -z "$(find "/proc/$(cat "$HOME/.steam/steam.pid" 2>/dev/null)/fd" -lname "$HOME/.steam/steam.pipe" 2>/dev/null)" ]; then
+  steam_dir="$HOME/.steam/steam"
+  [ -f "$steam_dir/steam.sh" ] || steam_dir="${XDG_DATA_HOME:-$HOME/.local/share}/Steam"
+  (umask 0077 && exec /usr/local/libexec/quasar-steam/idle-screensaver "$steam_dir") || :
+fi
 # Through the package's own /usr/bin/steam symlink: bin_steam.sh finds its
 # bootstrap by following that link, so it must not be given another name.
 exec /usr/bin/steam "$@"
