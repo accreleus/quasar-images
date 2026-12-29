@@ -183,7 +183,9 @@ services back, for A/B debugging.
 ## Steam's screensaver: off by default
 
 Steam blanks an idle stream after about five minutes with no input
-(accreleus/quasar#819). Before it starts, `quasar-steam-client` writes
+(accreleus/quasar#819). Before it starts, `idle-screensaver` (shipped by
+`quasar-steam-runtime`, run by `quasar-steam-client` here and by
+`/usr/local/bin/steam` in the KDE and XFCE desktops) writes
 `IdleScreensaverACSeconds` `0` ("Disabled" in Steam's own settings) into
 `config/config.vdf`, in `InstallConfigStore/Software/Valve/Steam/system`. It
 writes only when the key is missing, so a timeout chosen in Steam's settings

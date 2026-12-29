@@ -68,6 +68,8 @@ RUN chmod 0644 /etc/NetworkManager/conf.d/00-quasar.conf \
 # session has one, so it does not wait out its 10-20 s network timeout (quasar#807;
 # the file says why). The desktop entry and its actions point at the wrapper.
 COPY images/quasar-steam-runtime/overlay/usr/local/bin/steam /usr/local/bin/steam
-RUN chmod 0755 /usr/local/bin/steam \
+# Turns Steam's idle screensaver off (quasar#819); also run by quasar-steam-client.
+COPY images/quasar-steam-runtime/overlay/usr/local/libexec/quasar-steam/idle-screensaver /usr/local/libexec/quasar-steam/idle-screensaver
+RUN chmod 0755 /usr/local/bin/steam /usr/local/libexec/quasar-steam/idle-screensaver \
     && sed -i 's|^Exec=/usr/bin/steam |Exec=/usr/local/bin/steam |' /usr/share/applications/steam.desktop \
     && ! grep -q '^Exec=/usr/bin/steam' /usr/share/applications/steam.desktop

@@ -727,6 +727,73 @@ if [[ "$(head -1 "$log/wrapper.args" 2>/dev/null)" == "argc=0" ]] \
 else fail "compat-awk-timeout: steam.sh not started, a warning missing, or it took ${took}s"; fi
 if [[ -e "$log/home/.local/share/quasar/compat-tool-fills" ]]; then fail "compat-awk-timeout: a record was written"; else pass "compat-awk-timeout: no record"; fi
 
+# The desktop images start Steam through /usr/local/bin/steam, which must make the same
+# edit (accreleus/quasar-images#52). It runs as the app user; /usr/bin/steam is a stand-in.
+printf '#!/bin/sh\necho "started $*"\n' > /tmp/bin-steam
+cp --remove-destination /tmp/bin-steam /usr/bin/steam
+chmod 0755 /usr/bin/steam
+run_desktop() { # <case> [command prefix ...]; the home is $log/home, seeded by the caller
+  local name="$1"; shift
+  local rc=0
+  chown -R 1000:1000 "$log"
+  env -i PATH="/usr/local/bin:/usr/bin:/bin" HOME="$log/home" "$@" \
+    setpriv --reuid=1000 --regid=1000 --clear-groups /usr/local/bin/steam steam://open/games \
+    >"$log/wrapper.out" 2>&1 || rc=$?
+  if [[ "$rc" == 0 ]] && grep -qx "started steam://open/games" "$log/wrapper.out"; then
+    pass "$name: the package's steam still started"
+  else
+    fail "$name: exit $rc"
+    sed 's/^/      /' "$log/wrapper.out" >&2
+  fi
+}
+desktop_home() { log="/tmp/cases/$1"; rm -rf "$log"; mkdir -p "$log/home/.steam"; }
+# A home that has never run Steam: the edit creates the Steam directory, and no steam.sh,
+# which is what bin_steam.sh looks for when it decides to bootstrap.
+desktop_home desktop-fresh
+run_desktop desktop-fresh
+expect_config desktop-fresh "$T/fixtures/config-fresh.out.vdf"
+if [[ "$(stat -c %a "$log/home/.local/share/Steam")" == 700 ]]; then
+  pass "desktop-fresh: the Steam directory is private, as Steam's own bootstrap makes it"
+else fail "desktop-fresh: the Steam directory has mode $(stat -c %a "$log/home/.local/share/Steam"), not 700"; fi
+# Every later start: ~/.steam/steam leads to the installed Steam, wherever that is.
+desktop_home desktop-linked
+mkdir -p "$log/home/elsewhere/config"
+printf '#!/bin/sh\n' > "$log/home/elsewhere/steam.sh"
+cp "$T/fixtures/config-system.in.vdf" "$log/home/elsewhere/config/config.vdf"
+ln -s "$log/home/elsewhere" "$log/home/.steam/steam"
+run_desktop desktop-linked
+if cmp -s "$log/home/elsewhere/config/config.vdf" "$T/fixtures/config-system.out.vdf"; then
+  pass "desktop-linked: the linked Steam's config.vdf is edited"
+else fail "desktop-linked: the linked Steam's config.vdf is not as expected"; fi
+# A stale steam.pid (a live process of the same user, no steam.pipe open) is not Steam running.
+desktop_home desktop-stale-pid
+setpriv --reuid=1000 --regid=1000 --clear-groups sleep 60 &
+stale=$!
+mkdir -p "$log/home/.local/share/Steam/config"
+cp "$T/fixtures/config-system.in.vdf" "$log/home/.local/share/Steam/config/config.vdf"
+echo "$stale" > "$log/home/.steam/steam.pid"
+sleep 1
+run_desktop desktop-stale-pid
+kill "$stale"
+expect_config desktop-stale-pid "$T/fixtures/config-system.out.vdf"
+# While Steam runs, its config.vdf is its own.
+desktop_home desktop-running
+mkdir -p "$log/home/.local/share/Steam/config"
+cp "$T/fixtures/config-system.in.vdf" "$log/home/.local/share/Steam/config/config.vdf"
+: > "$log/home/.steam/steam.pipe"
+chown -R 1000:1000 "$log"
+setpriv --reuid=1000 --regid=1000 --clear-groups sleep 60 9<"$log/home/.steam/steam.pipe" &
+running=$!
+echo "$running" > "$log/home/.steam/steam.pid"
+sleep 1
+run_desktop desktop-running
+kill "$running"
+expect_config desktop-running "$T/fixtures/config-system.in.vdf"
+# No HOME: nothing to edit, and the launch goes on.
+desktop_home desktop-no-home
+run_desktop desktop-no-home env -u HOME
+if grep -q "could not set" "$log/wrapper.out"; then fail "desktop-no-home: the edit was tried"; else pass "desktop-no-home: no edit was tried"; fi
+
 # Steam does not follow LANG (accreleus/quasar#848), so a home with no Steam language yet
 # starts with `-language <name>` for the launch's LANG, once. A home that already has one is
 # the user's, an explicit -language wins, and English or an unmapped language gets no flag.
