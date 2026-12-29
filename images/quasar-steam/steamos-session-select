@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Big Picture's Power > "Switch to Desktop" (quasar-images#35). Steam runs
+# `steamos-session-select <session>` and expects the whole session to be replaced:
+# its "Switching to Desktop..." dialog cannot be cancelled and never closes, whatever
+# this returns. There is no desktop in this image, so restart Steam: leave the flag
+# quasar-steam-client looks for once Steam has quit, and quit Steam with the one signal
+# proven to end it cleanly (see on_term in quasar-steam).
+set -euo pipefail
+
+restart_flag="${XDG_RUNTIME_DIR:-$HOME/.runtime}/quasar-steam-restart"
+printf '%s\n' "quasar-steam: this image has no desktop session; restarting Steam" >&2
+mkdir -p "$(dirname "$restart_flag")"
+: > "$restart_flag"
+if ! pkill -TERM -x steam; then
+  rm -f "$restart_flag"
+  printf '%s\n' "quasar-steam: no running Steam to restart" >&2
+  exit 1
+fi

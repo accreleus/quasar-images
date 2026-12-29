@@ -91,11 +91,13 @@ RUN dnf --setopt=install_weak_deps=False -y install \
 COPY --from=gamescope-builder /build/gamescope/build/src/gamescope /usr/bin/gamescope
 COPY images/quasar-steam/quasar-steam /usr/local/bin/quasar-steam
 COPY images/quasar-steam/steam-wrapper /usr/local/bin/quasar-steam-client
+COPY images/quasar-steam/steamos-session-select /usr/local/bin/steamos-session-select
 COPY images/quasar-steam/direct-session /usr/local/libexec/quasar-steam/direct-session
 COPY images/quasar-steam/overlay/etc/quasar/init.d/24-steam-direct-device-groups.sh \
      images/quasar-steam/overlay/etc/quasar/init.d/25-steam-direct-seatd.sh \
      /etc/quasar/init.d/
 RUN chmod 0755 /usr/local/bin/quasar-steam /usr/local/bin/quasar-steam-client \
+      /usr/local/bin/steamos-session-select \
       /usr/local/libexec/quasar-steam/direct-session \
       /etc/quasar/init.d/24-steam-direct-device-groups.sh /etc/quasar/init.d/25-steam-direct-seatd.sh
 

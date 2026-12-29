@@ -214,6 +214,16 @@ a non-English `LANG`.
 The names are Steam's API language codes: de german, fr french, es_ES spanish (other es: latam), it italian, nl dutch, pl polish, pt_BR brazilian (other pt: portuguese), sv swedish, ru
 russian, ja japanese, ko koreana, zh_CN schinese (zh_TW, zh_HK: tchinese).
 
+## "Switch to Desktop": restarts Steam
+
+Under Gamescope, Big Picture's Power menu has "Switch to Desktop". Steam runs
+`steamos-session-select <session>` for it and leaves up a "Switching to Desktop..." dialog that
+only the end of the session clears. This image has no desktop, and without that command the
+dialog stayed for good (quasar-images#35). The image's `steamos-session-select` quits Steam and
+`quasar-steam-client` starts it again with the same flags, so Big Picture comes back; a tile
+that starts a game starts that game again. For a desktop, launch the KDE or XFCE image. The entry
+cannot be hidden on its own: Steam shows it whenever it detects Gamescope.
+
 ## Build & verify
 
 ```sh

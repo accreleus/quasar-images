@@ -393,4 +393,15 @@ if [[ -z "$steam_current" || ( "$steam_current" == english && ! -e "$steam_marke
     fi
   fi
 fi
-exec ./steam.sh "${steam_args[@]}" "$@"
+# "Switch to Desktop" (quasar-images#35): steamos-session-select leaves this flag and quits Steam.
+# Run the wrapper again then, as a new launch would, so a language applied once is not applied twice.
+# Here, not in the launcher: the session bus and direct display's audio daemons stay up.
+restart_flag="${XDG_RUNTIME_DIR:-$HOME/.runtime}/quasar-steam-restart"
+rm -f "$restart_flag"
+steam_rc=0
+./steam.sh "${steam_args[@]}" "$@" || steam_rc=$?
+if [[ -e "$restart_flag" ]]; then
+  printf '%s\n' "quasar-steam: starting Steam again after Switch to Desktop" >&2
+  exec "$0" "$@"
+fi
+exit "$steam_rc"
