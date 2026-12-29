@@ -87,6 +87,124 @@ docker run --rm --entrypoint /bin/bash "$BASE_IMAGE" -lc "$QV_GUARD"'
 result="$(docker run --rm -e PUID=1234 -e PGID=2345 -e HOME=/home/tester -e UMASK=027 "$BASE_IMAGE" /bin/sh -c 'id -u; id -g; printf "%s %s %s\\n" "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"; stat -c %a "$HOME"')"
 [[ "$result" == $'1234\n2345\n/home/tester /home/tester/.config /tmp/quasar-runtime-1234\n750' ]]
 
+# The folders the entrypoint prepares (quasar-entrypoint, own_dir). The home is the
+# user's to arrange, so any level of any of them may be a symlink: what it points
+# at keeps its owner, mode and content, and the command still runs as the user.
+docker run --rm --entrypoint /bin/bash "$BASE_IMAGE" -c "$QV_GUARD"'
+  set -euo pipefail
+  h=/home/quasar sys=/opt/qv-system
+  fail() { echo "FAIL: home folders: $*" >&2; cat /tmp/qv-err >&2; exit 1; }
+  fresh() {
+    rm -rf "$h" "$sys" /tmp/qv-* /tmp/quasar-runtime-1000
+    install -d -o 1000 -g 1000 -m 0750 "$h"
+    install -d -m 0755 "$sys"
+  }
+  start() {  # <case> [VAR=value...]: the real entrypoint, and the command ran as the user
+    local name="$1" got; shift
+    got="$(env "$@" /usr/local/bin/quasar-entrypoint /bin/sh -c "id -u" 2>/tmp/qv-err </dev/null)" \
+      || fail "$name: the entrypoint did not reach the command"
+    [[ "$got" == 1000 ]] || fail "$name: the command ran as $got"
+  }
+  sys_unchanged() {
+    [[ "$(stat -c "%u:%g %a" "$sys")" == "0:0 755" && -z "$(ls -A "$sys")" ]] \
+      || fail "$1: the linked directory is now $(stat -c "%u:%g %a" "$sys"), holding: $(ls -A "$sys")"
+  }
+  is() {  # <case> <path> <uid:gid mode>
+    [[ "$(stat -c "%u:%g %a" "$2")" == "$3" ]] || fail "$1: $2 is $(stat -c "%u:%g %a" "$2"), want $3"
+  }
+
+  # A symlink to a system directory on each level.
+  while read -r link vars; do
+    fresh
+    setpriv --reuid=1000 --regid=1000 --clear-groups mkdir -p "$(dirname "$link")"
+    ln -s "$sys" "$link"
+    start "$link $vars" $vars
+    sys_unchanged "$link $vars"
+  done <<EOF
+$h/.config
+$h/.cache
+$h/.local
+$h/.local/share
+$h/deep XDG_CONFIG_HOME=$h/deep/a/b
+$h/deep/a XDG_CONFIG_HOME=$h/deep/a/b
+$h/deep/a/b XDG_CONFIG_HOME=$h/deep/a/b
+$h/run XDG_RUNTIME_DIR=$h/run/rt
+$h/run/rt XDG_RUNTIME_DIR=$h/run/rt
+/tmp/quasar-runtime-1000
+/tmp/qv-run XDG_RUNTIME_DIR=/tmp/qv-run/rt
+/tmp/qv-run/rt XDG_RUNTIME_DIR=/tmp/qv-run/rt
+EOF
+
+  # A new home. Root hooks and quasar-gpu-init (a stand-in: the base has none) see
+  # neither the home nor the folders in it.
+  fresh
+  for f in /etc/quasar/init.d/99-qv-env.sh /usr/local/bin/quasar-gpu-init; do
+    printf "#!/bin/bash\nenv | grep -E \"^(HOME|XDG_)\" > /tmp/qv-env-\${0##*/}\n" > "$f"
+    chmod 0755 "$f"
+  done
+  start fresh
+  is fresh "$h/.local" "1000:1000 750"
+  for f in 99-qv-env.sh quasar-gpu-init; do
+    [[ "$(cat "/tmp/qv-env-$f")" == HOME=/root ]] || fail "$f ran as root with: $(cat "/tmp/qv-env-$f")"
+  done
+  rm /etc/quasar/init.d/99-qv-env.sh /usr/local/bin/quasar-gpu-init
+
+  # A home left by another PUID.
+  fresh
+  mkdir -p "$h/.config" "$h/.local/share"
+  chmod 0750 "$h/.config" "$h/.local"
+  chown -R 1234:1234 "$h"
+  start other-uid
+  for d in "$h" "$h/.config" "$h/.local" "$h/.local/share"; do
+    is other-uid "$d" "1000:1000 750"
+  done
+
+  # Root-owned levels in the home go to the user.
+  fresh
+  mkdir -p "$h/.local/share"
+  start root-owned
+  is root-owned "$h/.local" "1000:1000 755"
+  is root-owned "$h/.local/share" "1000:1000 750"
+  is root-owned "$h/.config" "1000:1000 750"
+  is root-owned /tmp/quasar-runtime-1000 "1000:1000 700"
+
+  # A symlink of the user to their own folder keeps working.
+  fresh
+  setpriv --reuid=1000 --regid=1000 --clear-groups mkdir "$h/big"
+  ln -s "$h/big" "$h/.local"
+  start own-link
+  [[ -L "$h/.local" ]] || fail "own-link: ~/.local is no longer the symlink"
+  is own-link "$h/big/share" "1000:1000 750"
+
+  # Outside the home the folder itself goes to the user, and below a directory that a
+  # group can write also the levels made for it; a level that was there keeps its
+  # owner.
+  fresh
+  install -d -m 0755 /srv/qv-plain /run/qv-rt
+  install -d -m 0775 /srv/qv-group
+  install -d -m 0755 /srv/qv-group/old
+  start outside XDG_CONFIG_HOME=/srv/qv-plain/cfg XDG_DATA_HOME=/srv/qv-group/a/data \
+    XDG_CACHE_HOME=/srv/qv-group/old/cache XDG_RUNTIME_DIR=/run/qv-rt
+  is outside /srv/qv-plain "0:0 755"
+  is outside /srv/qv-plain/cfg "1000:1000 750"
+  is outside /srv/qv-group/a "1000:1000 750"
+  is outside /srv/qv-group/a/data "1000:1000 750"
+  is outside /srv/qv-group/old "0:0 755"
+  is outside /srv/qv-group/old/cache "1000:1000 750"
+  is outside /run/qv-rt "1000:1000 700"
+
+  # A relative path is refused.
+  for v in HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR; do
+    if env "$v=some/dir" /usr/local/bin/quasar-entrypoint true 2>/tmp/qv-err </dev/null; then
+      fail "$v=some/dir was accepted"
+    fi
+    grep -q "must be absolute paths" /tmp/qv-err || fail "$v=some/dir: no message"
+  done
+'
+assert_grep '"\$\(/usr/bin/pwd -P; echo \.\)" ==' overlay/usr/local/bin/quasar-entrypoint \
+  "each level must be compared with the kernel's current directory; the builtin pwd repeats the shell's own idea of the path"
+qv_pass "the entrypoint prepares the home folders as the user's own, whatever is a symlink there"
+
 # Input-device perms hook: gamepad nodes (udev ID_INPUT_JOYSTICK=1) open to
 # 0666; keyboard/mouse/pointer and record-less nodes stay untouched so the
 # in-container app can never open (and EVIOCGRAB-starve) the compositor-owned
